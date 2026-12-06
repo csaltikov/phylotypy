@@ -88,10 +88,6 @@ class TestLoadAndValidateSeqs(unittest.TestCase):
                 helpers.load_and_validate_seqs(bad_path)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestPathHelper(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
@@ -156,3 +152,7 @@ class TestPathHelper(unittest.TestCase):
     def test_missing_file_allowed_by_default(self):
         out = helpers.path_helper(self.tmp_dir / "nope.fa")
         self.assertEqual(out, self.tmp_dir / "nope.fa")
+
+
+if __name__ == "__main__":
+    unittest.main()

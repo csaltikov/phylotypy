@@ -55,6 +55,35 @@ def path_helper(p: str | bytes | os.PathLike, must_exist: bool = False) -> Path:
     return resolved
 
 
+def load_and_validate_seqs(seqs) -> pd.DataFrame:
+    if isinstance(seqs, (str, Path)):
+        file_path = path_helper(seqs, must_exist=True)
+        seqs_str = str(seqs).lower()
+
+        if seqs_str.endswith((".csv", ".tsv")):
+            sep = "\t" if seqs_str.endswith(".tsv") else ","
+            seqs = pd.read_csv(file_path, sep=sep)
+        elif seqs_str.endswith(FASTA_EXTS):
+            seqs = read_fasta.read_taxa_fasta(file_path)
+        else:
+            raise ValueError(
+                f"Unsupported file extension for '{file_path}'. Expected fasta, csv, or tsv."
+            )
+    if not isinstance(seqs, pd.DataFrame):
+        raise TypeError(
+            f"Expected a file path or pandas DataFrame, but received {type(seqs).__name__}."
+        )
+
+    required_cols = {"id", "sequence"}
+    missing_cols = required_cols - set(seqs.columns)
+    if missing_cols:
+        raise ValueError(
+            f"Sequence data is missing required column(s): {sorted(missing_cols)}. "
+            f"Found columns: {list(seqs.columns)}"
+        )
+    return seqs
+
+
 def dataframe_to_fasta(df, fasta_file):
     with open(fasta_file, "w") as f:
         for index, row in df.iterrows():
@@ -139,35 +168,6 @@ def summarize_taxa_ids(api_res):
             for k, v in vv.items():
                 recs[k].append(v)
     return recs
-
-
-def load_and_validate_seqs(seqs) -> pd.DataFrame:
-    if isinstance(seqs, (str, Path)):
-        file_path = Path(seqs)
-        seqs_str = str(seqs).lower()
-
-        if seqs_str.endswith((".csv", ".tsv")):
-            sep = "\t" if seqs_str.endswith(".tsv") else ","
-            seqs = pd.read_csv(seqs, sep=sep)
-        elif seqs_str.endswith(FASTA_EXTS):
-            seqs = read_fasta.read_taxa_fasta(seqs)
-        else:
-            raise ValueError(
-                f"Unsupported file extension for '{file_path}'. Expected fasta, csv, or tsv."
-            )
-    if not isinstance(seqs, pd.DataFrame):
-        raise TypeError(
-            f"Expected a file path or pandas DataFrame, but received {type(seqs).__name__}."
-        )
-
-    required_cols = {"id", "sequence"}
-    missing_cols = required_cols - set(seqs.columns)
-    if missing_cols:
-        raise ValueError(
-            f"Sequence data is missing required column(s): {sorted(missing_cols)}. "
-            f"Found columns: {list(seqs.columns)}"
-        )
-    return seqs
 
 
 def get_eutils_results(url, payload):

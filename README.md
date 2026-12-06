@@ -93,7 +93,8 @@ Actinomycetota         ██████████                           
 ────────────────────────────────────────────────────────────────────────────────
 resolved at phylum: 703/770 (91.3%) · mean confidence 98.4
 ```
-
+Terminal report will be colorful if supported by your terminal/IDE 
+![terminal_report_example](data/terminal_report_example.png)
 You can also regenerate that same chart later from a results file, without
 re-classifying, using `phylotypy report`:
 
