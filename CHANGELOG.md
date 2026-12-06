@@ -5,6 +5,147 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.0] - Unreleased
+
+### Upgrading from 0.9.x
+
+Existing commands and scripts keep working, with these differences:
+
+- `phylotypy classify` now writes the extended results table by default (see
+  Changed). Add `--simple` to get the old two-column `id`/`classification`
+  output.
+- `from phylotypy import read_fasta` / `write_fasta` still work but issue a
+  `DeprecationWarning`. Switch to `from phylotypy import fasta_tools`; the
+  functions are the same.
+- `classify --n-levels` and `classify_sequences(n_levels=...)` are ignored (a
+  note or `DeprecationWarning` says so). They never changed the output depth.
+- Functions that phylotypy didn't use were removed, including the deprecated
+  single-sequence `classifier.classify_sequence()` (see Removed). Pass a
+  one-sequence DataFrame or fasta to `classify_sequences()` instead.
+
+### Added
+
+- QIIME 2 support, without needing QIIME 2 installed (new
+  `phylotypy.utilities.qza_tools` module):
+  - `phylotypy classify --input` accepts a `FeatureData[Sequence]` `.qza`
+    (e.g. DADA2/Deblur rep-seqs). From Python, `classify_sequences()` accepts
+    a `.qza` path too.
+  - New `phylotypy unqza` subcommand extracts the data from a `.qza`: a
+    `.fasta` from rep-seqs or a `.biom` from a `FeatureTable[Frequency]`
+    feature table.
+  - New `phylotypy merge` subcommand joins classification results with the
+    per-sample ASV counts in a feature table (`.qza` or BIOM 2.1 `.biom`).
+    By default it writes one row per ASV. `--rank <rank>` combines ASVs with
+    the same lineage down to that rank into one row and sums their counts
+    (like phyloseq's `tax_glom()`); ASVs not classified to that rank are
+    pooled under `<parent>_unclassified` rather than dropped. ASVs present in
+    only one input are dropped with a warning.
+  - Python functions: `unqza()`, `read_qza_sequences()`, `read_qza_table()`,
+    `read_biom()`, `merge_counts()`, `artifact_type()`.
+  - Clear errors for `.qza` files that aren't supported: aligned sequences
+    (alignment gaps interfere with k-mer classification), taxonomy and other
+    artifact types, and a `.qza` passed as the reference database (a rep-seqs
+    artifact has no taxonomy).
+- `--seed` option for `phylotypy classify` (and `seed=` for
+  `classify_sequences()`) makes the bootstrap sampling repeatable: the same
+  seed, input, database and options give identical results, confidences
+  included. Without a seed, confidences can shift by a point or two between
+  runs. Each bootstrap replicate within a run is still an independent random
+  sample.
+- `--simple` option for `phylotypy classify` and `phylotypy merge` writes the
+  minimal taxonomy columns only.
+- New `phylotypy.fasta_tools` module (see Changed), and top-level
+  `from phylotypy import fasta_tools, qza_tools`.
+- New dependency: `h5py`, to read BIOM 2.1 feature tables.
+
+### Changed
+
+- `phylotypy classify` writes the extended results by default: `id`,
+  `classification` (with confidences), one column per rank (`Kingdom` …
+  `Genus`), `observed` (plain lineage) and `lineage` (`k__…;p__…`).
+  `--res-extended` is still accepted but hidden, since it now matches the
+  default. `classify_sequences()` in Python still returns the simple table;
+  pass it to `results.summarize_predictions()` for the extended one.
+- `read_fasta.py` and `write_fasta.py` are merged into
+  `utilities/fasta_tools.py` (`read_taxa_fasta`, `df_to_fasta`,
+  `count_taxonomic_levels`, `is_gzip_file`, …). The old modules remain as
+  deprecated wrappers and will be removed in 2.0.
+- `path_helper()` moved to `utilities/paths.py`; `helpers.path_helper` still
+  works.
+- `is_gzip_file()` checks the file's first two bytes (the gzip signature)
+  instead of trying to read it as gzip and catching every error. Gzipped
+  files without a `.gz` name still load. A missing file now raises
+  `FileNotFoundError` instead of returning `False`.
+- `results.summarize_predictions()` issues a `UserWarning` (instead of a
+  printed message) when the `n_levels` passed doesn't match the data, and
+  builds the `observed`/`lineage` columns for the whole table at once instead
+  of row by row. The output is unchanged.
+
+### Deprecated
+
+- `phylotypy.read_fasta` and `phylotypy.write_fasta` modules: use
+  `phylotypy.fasta_tools`. To be removed in 2.0.
+- `classify --n-levels` (now hidden) and `classify_sequences(n_levels=...)`:
+  ignored, because the output always has as many taxonomic levels as the
+  reference database. The output step could only ever pad with
+  `_unclassified` ranks, never remove them, so the option couldn't change the
+  depth in a useful way. `build --n-levels`, which picks the depth
+  `--filter-db` keeps, is unchanged.
+
+### Removed
+
+- `classifier.classify_sequence()`, deprecated since 0.4.0 for removal in this
+  release. It took a pre-computed k-mer array; `classify_sequences()` handles a
+  single sequence directly (one sequence takes ~30 ms with a prebuilt
+  database).
+- The `classify_bootstraps` Cython extension (`classify_bootstraps_cython`),
+  used only by `classify_sequence()`. phylotypy now compiles one C extension
+  (`cond_prob_cython`) instead of two, so there is less to build per platform.
+- Single-sequence bootstrap helpers in `bootstrap.py`: `bootstrap()`,
+  `bootstrap_kmers()` (which used NumPy's global random state, outside
+  `--seed`), `bootstrap_consensus()`, `split_taxa_arr()`,
+  `bootstrap_consensus_helper()` and `sort_by_indices_helper()`. The batch
+  path's `bootstrap_consensus_batch()` remains.
+- Superseded k-mer code in `kmers.py`: `build_kmer_database()` and the
+  pure-Python `calc_genus_conditional_prob()` (`make_classifier()` uses the
+  Cython version), `calc_priors_dense()`, `fix_taxonomy()`,
+  `print_taxonomy_unsplit()` and `get_ref_genera()`. The tests that checked
+  conditional probabilities against hand-worked values now run against
+  `make_classifier()`, including its memory-mapped path for large references.
+- Unused training-set download helpers in `training_data.py`
+  (`rdp_train_set_19()`, `silva_train_set()`, `open_training_set()`,
+  `download_and_extract()`), `results.prevalence()`, and the k-mer decoders
+  `kmers.base10_base4()` / `kmers.base4_to_nucleotide()`.
+- `requests` is no longer a dependency (only the download helpers used it).
+- Leftover `if __name__ == "__main__":` demo blocks in `bootstrap.py`,
+  `classifier.py`, `kmers.py`, `results.py` and `training_data.py`.
+- Unused functions in `utilities/helpers.py`: `dataframe_to_fasta` (a
+  duplicate of `df_to_fasta`), `taxa_to_dataframe`, `fix_qiime_taxa`,
+  `convert_dict_keys_to_int`, `pickle_and_compress`,
+  `unpickle_and_decompress`, `load_pickle`, and the NCBI taxonomy lookup
+  functions (`get_taxa_ids`, `get_eutils_results`, `parse_taxa_xml`,
+  `summarize_taxa_ids`). `helpers.py` now holds only
+  `load_and_validate_seqs()`.
+
+### Fixed
+
+- RNA sequences: `read_taxa_fasta()` converted `U` to `T` only in the last
+  sequence of a file. Every sequence is now converted.
+- `classify --n-levels` was never passed through to the output step, so it
+  had no effect (now deprecated, see above).
+- `results.summarize_predictions()` crashed with an `AttributeError` when
+  given a dict instead of a DataFrame.
+
+### Docs
+
+- `docs/cli-reference.md`: new sections on reproducible results (`--seed`),
+  QIIME 2 `.qza` files, and counts per sample (`phylotypy merge`), plus
+  refreshed `--help` output.
+- README: QIIME 2 workflow example (`classify` a `.qza`, then `merge` with the
+  feature table), a note on `--simple`, and links to `fasta_tools.py` and
+  `qza_tools.py`. Examples across the README, docs and `vignette.py` now use
+  `fasta_tools`.
+
 ## [0.9.2] - 2026-10-04
 
 ### Added

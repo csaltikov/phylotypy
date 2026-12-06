@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 import numpy as np
 
-from phylotypy import read_fasta, classifier
+from phylotypy import fasta_tools, classifier
 from phylotypy import batch_classifier
 from phylotypy.batch_classifier import (
     ClassifyAll,
@@ -19,7 +19,7 @@ class TestClassifyAll(unittest.TestCase):
         self.current_dir = Path(__file__).parent
         self.fasta_dir = self.current_dir / 'test_fasta'
         self.test_fasta = self.fasta_dir / "test_fasta.fa"
-        self.test_ref = read_fasta.read_taxa_fasta(self.test_fasta)
+        self.test_ref = fasta_tools.read_taxa_fasta(self.test_fasta)
         self.expected_classification = (
             "Bacteria(100);Actinomycetota(100);Actinobacteria(100);"
             "Mycobacteriales(100);Mycobacteriaceae(100);Mycobacterium(100)"
@@ -104,3 +104,65 @@ class TestClassifyAllKmerSize(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class TestSeed(unittest.TestCase):
+    """--seed / seed=: the same seed repeats the bootstrap sampling exactly."""
+
+    def setUp(self):
+        fasta = Path(__file__).parent / "test_fasta" / "test_fasta.fa"
+        self.ref = fasta_tools.read_taxa_fasta(fasta)
+        rng = np.random.default_rng(0)
+        # 5 "sequences" of 200 k-mer indices, with some -1 padding at the end
+        self.kmer_mat = rng.integers(0, 1000, size=(5, 200))
+        self.kmer_mat[:, 180:] = -1
+
+    def test_bootstrap_all_same_seed_same_samples(self):
+        a = batch_classifier.bootstrap_all(self.kmer_mat, rng=42)
+        b = batch_classifier.bootstrap_all(self.kmer_mat, rng=42)
+        np.testing.assert_array_equal(a, b)
+
+    def test_bootstrap_all_different_seeds_differ(self):
+        a = batch_classifier.bootstrap_all(self.kmer_mat, rng=1)
+        b = batch_classifier.bootstrap_all(self.kmer_mat, rng=2)
+        self.assertFalse(np.array_equal(a, b))
+
+    def test_bootstrap_all_never_samples_padding(self):
+        bs = batch_classifier.bootstrap_all(self.kmer_mat, rng=3)
+        self.assertFalse((bs == -1).any())
+
+    def test_bootstrap_all_accepts_a_generator(self):
+        a = batch_classifier.bootstrap_all(self.kmer_mat, rng=np.random.default_rng(7))
+        b = batch_classifier.bootstrap_all(self.kmer_mat, rng=7)
+        np.testing.assert_array_equal(a, b)
+
+    def test_classify_sequences_passes_the_seed_to_the_sampler(self):
+        database = classifier.make_classifier(self.ref, multiprocess=False)
+        real = batch_classifier.bootstrap_all
+        with patch.object(batch_classifier, "bootstrap_all", wraps=real) as spy:
+            classifier.classify_sequences(self.ref, database, seed=123)
+        self.assertEqual(spy.call_args.kwargs["rng"], 123)
+
+    def test_classify_sequences_same_seed_same_results(self):
+        database = classifier.make_classifier(self.ref, multiprocess=False)
+        a = classifier.classify_sequences(self.ref, database, seed=99, num_bs=20)
+        b = classifier.classify_sequences(self.ref, database, seed=99, num_bs=20)
+        self.assertTrue(a.equals(b))
+
+
+class TestNLevelsDeprecated(unittest.TestCase):
+    def setUp(self):
+        fasta = Path(__file__).parent / "test_fasta" / "test_fasta.fa"
+        self.ref = fasta_tools.read_taxa_fasta(fasta)
+        self.database = classifier.make_classifier(self.ref, multiprocess=False)
+
+    def test_n_levels_warns_and_is_ignored(self):
+        with self.assertWarns(DeprecationWarning):
+            res = classifier.classify_sequences(self.ref, self.database, n_levels=3, seed=1)
+        self.assertEqual(set(res["classification"].str.count(";") + 1), {6})
+
+    def test_no_n_levels_no_warning(self):
+        import warnings
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", DeprecationWarning)
+            classifier.classify_sequences(self.ref, self.database, seed=1)

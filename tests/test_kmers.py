@@ -142,86 +142,28 @@ class TestGetKmers(unittest.TestCase):
         self.assertEqual(priors[29], 0.625)
         self.assertEqual(priors[62], 0.125)
 
-    def test_calc_genus_conditional_prob_old(self):
-        """Calculate genus-specific conditional probabilities"""
-        kmer_size = 3
-        sequences = ["ATGCGCTA", "ATGCGCTC", "ATGCGCTC"]
-        genera = [0, 1, 1]
+    def _small_db(self, **kwargs):
+        """make_classifier on the 3-sequence example used by the hand-worked values."""
+        from phylotypy import classifier
+        ref = pd.DataFrame({"id": ["A", "B", "B"],
+                            "sequence": ["ATGCGCTA", "ATGCGCTC", "ATGCGCTC"]})
+        return classifier.make_classifier(ref, kmer_size=3, multiprocess=False, **kwargs)
 
-        detect_list = kmers.detect_kmers_across_sequences_mp(sequences, kmer_size)
-        priors = kmers.calc_word_specific_priors(detect_list, kmer_size)
-
-        # (m(wi) + Pi) / (M + 1)
-
-        conditional_prob = kmers.calc_genus_conditional_prob(detect_list,
-                                                             genera,
-                                                             priors)
-
+    def test_genus_conditional_prob_matches_hand_worked_values(self):
+        """(m(wi) + Pi) / (M + 1), stored as float32 logs, via the Cython path make_classifier uses."""
+        db = self._small_db()
         for pos, cond_prod in self.expected_cond_prods.items():
-            log_cond_prod = np.log(cond_prod)
-            self.assertTrue(np.array_equal(conditional_prob[pos,], log_cond_prod.astype(np.float32)))
+            # float32 precision: the Cython build takes logs in single precision
+            np.testing.assert_allclose(db.conditional_prob[pos,], np.log(cond_prod), rtol=1e-6)
+        self.assertEqual(db.conditional_prob.dtype, np.float32)
+        self.assertEqual(list(db.genera_names[:2]), ["A", "B"])
 
-        self.assertEqual(conditional_prob.dtype, np.float32)
-
-
-    def test_build_kmer_database(self):
-        kmer_size = 3
-        sequences = ["ATGCGCTA", "ATGCGCTC", "ATGCGCTC"]
-        genera = ["A", "B", "B"]
-
-        # list
-        db = kmers.build_kmer_database(sequences, genera, kmer_size, multi=True)
-
-        for pos, cond_prod in self.expected_cond_prods.items():
-            log_cond_prod = np.log(cond_prod).astype(np.float32)
-            self.assertTrue(np.array_equal(db.conditional_prob[pos,],
-                                           log_cond_prod)
-                            )
-
-        self.assertEqual(db.genera_names[0], "A")
-        self.assertEqual(db.genera_names[1], "B")
-
-    def test_create_kmer_database(self):
-        kmer_size = 3
-        sequences = ["ATGCGCTA", "ATGCGCTC", "ATGCGCTC"]
-        genera = ["A", "B", "B"]
-        db = kmers.build_kmer_database(sequences, genera, kmer_size)
-
-        observed = db.conditional_prob[25,]  # np.array
-        expected = (np.array([1, 2], dtype=float) + 0.875) / (np.array([1, 2]) + 1)
-        self.assertTrue(np.array_equal(observed, np.log(expected).astype(np.float32)))
-
-        observed = db.conditional_prob[28,]  # np.array
-        expected = (np.array([1, 0]) + 0.375) / (np.array([1, 2]) + 1)
-        self.assertTrue(np.array_equal(observed, np.log(expected).astype(np.float32)))
-
-        observed = db.conditional_prob[29,]  # np.array
-        expected = (np.array([0, 2]) + 0.625) / (np.array([1, 2]) + 1)
-        self.assertTrue(np.array_equal(observed, np.log(expected).astype(np.float32)))
-
-        observed = db.conditional_prob[63,]  # np.array
-        expected = (np.array([0, 0]) + 0.125) / (np.array([1, 2]) + 1)
-        self.assertTrue(np.array_equal(observed, np.log(expected).astype(np.float32)))
-
-        observed = db.genera_idx[0]
-        expected = 0
-        self.assertTrue(np.array_equal(observed, expected))
-
-        observed = db.genera_idx[1]
-        expected = 1
-        self.assertTrue(np.array_equal(observed, expected))
-
-        observed = db.genera_idx[2]
-        expected = 1
-        self.assertTrue(np.array_equal(observed, expected))
-
-        observed = db.genera_names[0]
-        expected = "A"
-        self.assertTrue(np.array_equal(observed, expected))
-
-        observed = db.genera_names[1]
-        expected = "B"
-        self.assertTrue(np.array_equal(observed, expected))
+    def test_genus_conditional_prob_mmap_path_matches(self):
+        """The memory-mapped build (used for large references) gives the same values."""
+        in_memory = self._small_db()
+        mmapped = self._small_db(mmap_threshold_gb=0)  # force the memmap path
+        np.testing.assert_array_equal(np.asarray(mmapped.conditional_prob),
+                                      in_memory.conditional_prob)
 
     def test_consensus_classified_bootstrap_samples(self):
         ref_genera = np.array(["A;a;A", "A;a;B", "A;a;C", "A;b;A", "A;b;B", "A;b;C"])
@@ -286,17 +228,6 @@ class TestGetKmers(unittest.TestCase):
 
         self.assertEqual(expected, tax_string)
 
-    def test_base10_base4_nucleotide(self):
-        my_seq = "AAAATTTT"
-        my_base4 = "00003333"
-        my_kmer = 255
-
-        observed = kmers.base10_base4(my_kmer)
-        self.assertEqual(my_base4, observed)
-
-        observed = kmers.base4_to_nucleotide(my_base4)
-        self.assertEqual(my_seq, observed)
-
     def test_genera_str_to_index(self):
         genera = ["A;a;A", "A;a;B", "A;a;C", "A;a;A", "A;a;B", "A;b;C"]
         observed: list = kmers.genera_str_to_index(genera)
@@ -315,11 +246,6 @@ class TestSeqToKmersDatabase(unittest.TestCase):
         observed_idx, observed_kmers = kmers.seq_to_kmers_database(self.sequences_df, kmer_size=self.kmer_size)
         expected_idx = [0, 1, 1]
         self.assertEqual(observed_kmers[:, 0].tolist(), expected_idx)
-
-    def test_calc_priors_dense(self):
-        _, observed_kmers = kmers.seq_to_kmers_database(sequences_db=self.sequences_df, kmer_size=self.kmer_size)
-        observed_db = kmers.calc_priors_dense(np.array(observed_kmers), kmer_size=self.kmer_size)
-        self.assertEqual(observed_db[25], 0.875)
 
     def test_conditional_prob(self):
         observed_idx, observed_kmers = kmers.seq_to_kmers_database(self.sequences_df, kmer_size=self.kmer_size)

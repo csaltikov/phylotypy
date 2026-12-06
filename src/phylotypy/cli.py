@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Command-line interface for phylotypy.
 
-Three subcommands:
+Five subcommands:
   phylotypy build     -- build a classifier database from a reference fasta and save it (pickle)
-  phylotypy classify  -- classify a fasta of sequences against a database
-  phylotypy report    -- create a taxon summary chart on the commmand line
+  phylotypy classify  -- classify a fasta (or QIIME 2 .qza) of sequences against a database
+  phylotypy report    -- create a taxon summary chart on the command line
+  phylotypy unqza     -- extract the fasta or feature table (.biom) from a QIIME 2 .qza
+  phylotypy merge     -- join classification results with per-sample counts from a feature table
 
 `classify --db` accepts either a prebuilt classifier (.pkl/.pickle, from `build`)
 or a raw reference fasta -- in the latter case the classifier is built on the fly
@@ -37,11 +39,15 @@ def _add_common_classify_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--min-consensus", type=float, default=80,
                         help="bootstrap confidence threshold 0-100; ranks below this are "
                              "reported as '_unclassified' (default: 80)")
-    parser.add_argument("--n-levels", type=int, default=None,
-                        help="number of taxonomic levels in the output (default: auto-detected "
-                             "from the reference database)")
+    # retired: the output depth always matches the reference database. Still
+    # accepted (and ignored, with a note) so phylotypy 0.9 commands keep working.
+    parser.add_argument("--n-levels", type=int, default=None, help=argparse.SUPPRESS)
     parser.add_argument("--threads", type=int, default=None,
                         help="number of CPU threads to use for classification (default: all cores)")
+    parser.add_argument("--seed", type=int, default=None,
+                        help="seed for the random bootstrap sampling, so a run can be repeated "
+                             "exactly: the same seed, input, database and options give identical "
+                             "results and confidences (default: a different random sample each run)")
     parser.add_argument("--force", action="store_true",
                         help="skip the memory-safety check before bootstrap sampling")
     parser.add_argument("-v", "--verbose", action="store_true",
@@ -113,8 +119,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="classify sequences against a database",
     )
     classify_cmd.add_argument("-i", "--input", required=True, type=_existing_file,
-                              help="fasta of representative/dereplicated sequences to classify "
-                                   "(e.g. ASVs or OTU centroids -- not raw reads) "
+                              help="representative/dereplicated sequences to classify "
+                                   "(e.g. ASVs or OTU centroids -- not raw reads): a fasta, "
+                                   "csv/tsv, or a QIIME 2 FeatureData[Sequence] .qza "
+                                   "(e.g. DADA2/Deblur rep-seqs)"
                               )
     classify_cmd.add_argument("-d", "--db", required=True, type=_existing_file,
                               help="reference database: a prebuilt classifier (.pkl/.pickle, "
@@ -124,16 +132,23 @@ def build_parser() -> argparse.ArgumentParser:
                               )
     classify_cmd.add_argument("-o", "--out", required=True, type=Path,
                               help="output path for classification results (.tsv or .csv; "
-                                   "default tab-separated)"
+                                   "default tab-separated). Holds the taxonomy in several "
+                                   "formats unless --simple is given"
                               )
     classify_cmd.add_argument("--save-db", type=Path, default=None,
                               help="if --db is a raw fasta, add a file path to save the built "
                                    " classifier here for reuse (avoids rebuilding it on the next run)"
                               )
-    classify_cmd.add_argument("--res-extended", help="Created an extended results report "
-                              "including qiime formatted lineage, lineages split into taxonomic levels",
-                              action="store_true"
+    classify_cmd.add_argument("--simple", action="store_true",
+                              help="write only the minimal results: id and classification (with "
+                                   "bootstrap confidences). Without --simple, the results also "
+                                   "have one column per rank (Kingdom, Phylum, ...) and the "
+                                   "lineage as text, in plain and k__/p__-prefixed (QIIME "
+                                   "2-style) formats"
                               )
+    # extended results are now the default; --res-extended is still accepted
+    # so commands written for phylotypy 0.9 keep working
+    classify_cmd.add_argument("--res-extended", action="store_true", help=argparse.SUPPRESS)
     classify_cmd.add_argument("--terminal-report", "--t-report", dest="terminal_report",
                               action="store_true",
                               help="print a bar-chart summary of the classifications to the "
@@ -153,6 +168,63 @@ def build_parser() -> argparse.ArgumentParser:
                             )
     _add_report_args(report_cmd)
     report_cmd.set_defaults(func=run_report)
+
+    # --- unqza ---
+    unqza_cmd = subparsers.add_parser(
+        "unqza",
+        help="extract the fasta (rep-seqs) or .biom (feature table) from a QIIME 2 .qza",
+    )
+    unqza_cmd.add_argument("-i", "--input", required=True, type=_existing_file,
+                           help="QIIME 2 .qza: FeatureData[Sequence] (e.g. DADA2/Deblur "
+                                "rep-seqs) or FeatureTable[Frequency] (feature table)"
+                           )
+    unqza_cmd.add_argument("-o", "--out-dir", type=Path, default=None,
+                           help="folder for the extracted <name>.fasta or <name>.biom "
+                                "(default: the folder holding the .qza)"
+                           )
+    unqza_cmd.add_argument("--no-overwrite", action="store_true",
+                           help="stop with an error instead of replacing an existing file"
+                           )
+    unqza_cmd.set_defaults(func=run_unqza)
+
+    # --- merge ---
+    merge_cmd = subparsers.add_parser(
+        "merge",
+        help="join classification results with per-sample counts from a feature table",
+        description="Join classification results with the per-sample ASV counts in a "
+                    "feature table. By default, writes one row per ASV: its taxonomy, then "
+                    "its count in each sample. With --rank, ASVs with the same taxon at "
+                    "that rank are combined into one row and their counts summed. The "
+                    "taxonomy comes in several formats (one column per rank, a plain "
+                    "lineage, and a k__/p__-prefixed lineage) unless --simple is given.",
+    )
+    merge_cmd.add_argument("-c", "--classified", required=True, type=_existing_file,
+                           help="classification results (.tsv/.csv) from `phylotypy classify`"
+                           )
+    merge_cmd.add_argument("-t", "--table", required=True, type=_existing_file,
+                           help="feature table: a QIIME 2 FeatureTable[Frequency] .qza "
+                                "or a BIOM 2.1 .biom file"
+                           )
+    merge_cmd.add_argument("-o", "--out", required=True, type=Path,
+                           help="output path (.tsv or .csv; default tab-separated)"
+                           )
+    merge_cmd.add_argument("--rank", default=None,
+                           help="combine ASVs by taxon at this rank (kingdom, phylum, class, "
+                                "order, family, genus or species), like phyloseq's tax_glom: "
+                                "ASVs assigned to the same taxon become one row, and their "
+                                "counts are summed in each sample. ASVs not classified to "
+                                "this rank are pooled under '<parent>_unclassified' (e.g. "
+                                "'Bacteroidota_unclassified'). Without --rank, the output "
+                                "has one row per ASV with its own counts"
+                           )
+    merge_cmd.add_argument("--simple", action="store_true",
+                           help="write only the minimal taxonomy: id and classification per "
+                                "ASV, or just the rank's own column with --rank. Without "
+                                "--simple, the output also has one column per rank "
+                                "(Kingdom, Phylum, ...) and the lineage as text, in plain "
+                                "and k__/p__-prefixed (QIIME 2-style) formats"
+                           )
+    merge_cmd.set_defaults(func=run_merge)
     return parser
 
 
@@ -186,6 +258,10 @@ def run_build(args: argparse.Namespace) -> None:
 def run_classify(args: argparse.Namespace) -> None:
     from phylotypy import classifier, results
 
+    if args.n_levels is not None:
+        print("Note: --n-levels is no longer used and is ignored; the output always has as "
+              "many taxonomic levels as the reference database.", file=sys.stderr)
+
     if args.threads:
         import numba
         numba.set_num_threads(args.threads)
@@ -216,16 +292,16 @@ def run_classify(args: argparse.Namespace) -> None:
         database,
         verbose=args.verbose,
         min_confidence=args.min_consensus,
-        n_levels=args.n_levels,
         kmer_size=args.kmer_size,
         num_bs=args.num_bootstrap,
         force=args.force,
+        seed=args.seed,
     )
 
     args.out.parent.mkdir(parents=True, exist_ok=True)
     sep = "," if args.out.suffix.lower() == ".csv" else "\t"
-    if args.res_extended:
-        classified_results = results.summarize_predictions(classified_results, n_levels=args.n_levels)
+    if not args.simple:
+        classified_results = results.summarize_predictions(classified_results)
     classified_results.to_csv(args.out, sep=sep, index=False)
 
     print(f"Classified {len(classified_results)} sequences in {time.time() - t0:.1f}s -> {args.out}")
@@ -250,12 +326,39 @@ def run_report(args: argparse.Namespace) -> None:
     terminal_report.print_report(classified_results, rank=args.report_rank, top=args.report_top)
 
 
+def run_unqza(args: argparse.Namespace) -> None:
+    from phylotypy.utilities import qza_tools
+
+    extracted = qza_tools.unqza(args.input, args.out_dir, overwrite=not args.no_overwrite)
+    print(f"Extracted {extracted.suffix[1:]} to {extracted}")
+
+
+def run_merge(args: argparse.Namespace) -> None:
+    import warnings
+    from phylotypy.utilities import qza_tools
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        merged = qza_tools.merge_counts(args.classified, args.table, rank=args.rank,
+                                        simple=args.simple)
+    for w in caught:
+        print(f"Warning: {w.message}", file=sys.stderr)
+
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    sep = "," if args.out.suffix.lower() == ".csv" else "\t"
+    merged.to_csv(args.out, sep=sep, index=False)
+
+    n_samples = merged.select_dtypes("number").shape[1]
+    rows = f"{len(merged)} {args.rank.lower() if args.rank else 'ASV'} rows"
+    print(f"Wrote {rows} x {n_samples} samples -> {args.out}")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     try:
         args.func(args)
-    except (FileNotFoundError, ValueError, MemoryError) as e:
+    except (FileNotFoundError, FileExistsError, ValueError, MemoryError) as e:
         print(f"Error: {e}", file=sys.stderr)
         return 1
     return 0

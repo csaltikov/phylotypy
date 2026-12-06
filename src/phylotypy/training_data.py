@@ -1,98 +1,5 @@
-from pathlib import Path
 import pandas as pd
-import requests
 import numpy as np
-from urllib.parse import urlparse, urljoin
-
-from phylotypy.utilities import read_fasta
-
-
-def download_and_extract(url, output_dir: str | Path):
-    """
-    Downloads a tar.gz file from the given URL and extracts it to the specified output directory.
-
-    Parameters:
-    url (str): The URL of the tar.gz file to download.
-    output_dir (str or Path): The directory where the contents should be extracted.
-    """
-    # Ensure output_dir is a Path object
-    if isinstance(output_dir, str):
-        print(f"Download directory is a string {output_dir}")
-        output_dir = Path(output_dir).expanduser().resolve()
-
-    # Ensure the output directory exists
-    if not output_dir.exists():
-        print(f"Creating output directory: {output_dir}...")
-        output_dir.mkdir(parents=True, exist_ok=True)
-
-    else:
-        return print("there's a problem")
-
-    # Path to the downloaded file
-    download_path = output_dir / Path(url).name.rstrip("?download")
-
-    print(f"The file was downloaded: {download_path.exists()}")
-
-    if not download_path.exists():
-        print("Downloading the file...")
-        response = requests.get(url, stream=True)
-        if response.status_code == 200:
-            with open(download_path, 'wb') as file:
-                for chunk in response.iter_content(chunk_size=1024):
-                    file.write(chunk)
-            print(f"Downloaded: {download_path}")
-        else:
-            print("Failed to download the file")
-            response.raise_for_status()
-
-    print(f"File downloaded to {output_dir}")
-    return output_dir
-
-
-def rdp_train_set_19(out_dir: str | Path, level: str = "genus"):
-    """
-    Download the RDP's latest 16S rRNA full length gene training data set.
-    The trainset is trainset19_072023.  The function converts the files into
-    a Pandas Dataframe for use in the Phylotypy.train() function
-    """
-    base_url = "https://zenodo.org/records/14168771/files/"
-
-    print("Starting...")
-    #link_address = "https://mothur.s3.us-east-2.amazonaws.com/wiki/trainset19_072023.rdp.tgz"
-    if level == "species":
-        link_address = urljoin(base_url, "rdp_19_toSpecies_trainset.fa.gz")
-    else:
-        link_address = urljoin(base_url, "rdp_19_toGenus_trainset.fa.gz")
-    output_dir = download_and_extract(link_address, out_dir)
-    file_name = urlparse(link_address).path.split("/")[-1]
-    fasta_file = output_dir.joinpath(file_name)
-    print(fasta_file)
-    print(fasta_file.exists())
-    return fasta_file
-
-
-def open_training_set(out_dir: str | Path, fasta_file: str | Path, db_name: str):
-    if "rdp" in fasta_file:
-        db_name = "trainset19_072023_db.csv"
-    refdb = read_fasta.read_taxa_fasta(fasta_file)
-    db_file_path = Path(out_dir) / db_name  # "trainset19_072023_db.csv"
-    refdb.to_csv(db_file_path, index=False)
-    print("Done processing fasta file")
-    print(f"trainset file is located at {db_file_path}")
-    return refdb
-
-
-def silva_train_set(out_dir):
-    print("Starting...file is big!")
-    # https://zenodo.org/records/14169026/files/silva_nr99_v138.2_toGenus_trainset.fa.gz?download=1
-    link_address = "https://zenodo.org/records/14169026/files/silva_nr99_v138.2_toGenus_trainset.fa.gz"
-    output_dir = download_and_extract(link_address, out_dir)
-    fasta_file = output_dir.joinpath("silva_nr99_v138.2_toGenus_trainset.fa.gz")
-    ref_db = read_fasta.read_taxa_fasta(fasta_file)
-    print("Done processing fasta file")
-    silva_out = (output_dir.joinpath("silva_nr99_v138.2_toGenus_trainset.parquet"))
-    print(f"Converting {fasta_file.name} to parquet...")
-    ref_db.to_parquet(silva_out, compression='snappy', engine='pyarrow', index=False)
 
 
 DEFAULT_NOISE_TERMS = "Incertae|Sedis|metagenome|Eukaryota|Metagenome|Candidatus|culture|endosymbiont"
@@ -127,8 +34,8 @@ def filter_train_set(df: pd.DataFrame, n_levels: int = 6, *,
             specified taxonomy depth and free of noisy terms.
 
     Examples:
-        >>> from phylotypy import read_fasta, training_data
-        >>> silva = read_fasta.read_taxa_fasta("silva_138.fasta.gz")
+        >>> from phylotypy import fasta_tools, training_data
+        >>> silva = fasta_tools.read_taxa_fasta("silva_138.fasta.gz")
         >>> silva.shape
         (231218, 2)
 
@@ -204,7 +111,3 @@ def down_sample(df, col="id", n=200, random_state=None) -> pd.DataFrame:
         else:
             data.append(group)
     return pd.concat(data, ignore_index=True)
-
-
-if __name__ == "__main__":
-    print("Tools for processing phylotypy training data sets")

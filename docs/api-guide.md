@@ -2,10 +2,10 @@
 
 ### 1. Load training data and sequences to classify
 ```python
-from phylotypy import classifier, results, read_fasta
+from phylotypy import classifier, results, fasta_tools
 
-rdp = read_fasta.read_taxa_fasta("rdp_16S_v19.dada2.fasta")
-moving_pics = read_fasta.read_taxa_fasta("dna_moving_pictures.fasta")
+rdp = fasta_tools.read_taxa_fasta("rdp_16S_v19.dada2.fasta")
+moving_pics = fasta_tools.read_taxa_fasta("dna_moving_pictures.fasta")
 ```
 
 ### 2. Train the classifier
@@ -43,10 +43,10 @@ classified.to_csv("classified_results.csv")
 ## Complete Code Block
 
 ```python
-from phylotypy import classifier, results, read_fasta
+from phylotypy import classifier, results, fasta_tools
 
-rdp = read_fasta.read_taxa_fasta("rdp_16S_v19.dada2.fasta")
-moving_pics = read_fasta.read_taxa_fasta("dna_moving_pictures.fasta")
+rdp = fasta_tools.read_taxa_fasta("rdp_16S_v19.dada2.fasta")
+moving_pics = fasta_tools.read_taxa_fasta("dna_moving_pictures.fasta")
 
 database = classifier.make_classifier(rdp)
 

@@ -32,6 +32,9 @@ k__Bacteria;p__Pseudomonadota;c__Deltaproteobacteria;o__Desulfovibrionales;f__De
 |-------|-------|-----|-----|------|-----|
 |Bacteria|Pseudomonadota|Deltaproteobacteria|Desulfovibrionales|Desulfovibrionaceae|Desulfovibrio|
 
+Add `--simple` to `phylotypy classify` for a minimal table with just the sequence id and
+the lineage with confidence scores.
+
 Phylotypy was written from the ground up but using methods presented in
 Riffamonas's CodeClub series. I want to thank P. Schloss and Riffomonas for the inspiration to write phylotypy. Check out the videos on his
 [YouTube channel](https://youtube.com/playlist?list=PLmNrK_nkqBpIZlWa3yGEc2-wX7An2kpCL&si=LmHDV02K5_wb6C0j).
@@ -102,19 +105,32 @@ re-classifying, using `phylotypy report`:
 phylotypy report --input classified_seqs.tsv
 ```
 
+QIIME 2 users can classify their representative sequences `.qza` directly, without
+QIIME 2 installed:
+
+```shell
+phylotypy classify --input rep-seqs.qza --db rdp_classifer.pickle --out classified_seqs.tsv
+```
+
+and then join the results with the per-sample counts in their feature table, here summed by genus:
+
+```shell
+phylotypy merge --classified classified_seqs.tsv --table table.qza --out genus_counts.tsv --rank genus
+```
+
 See [docs/cli-reference.md](https://github.com/csaltikov/phylotypy/blob/main/docs/cli-reference.md) for reusing a saved database,
-the terminal report's rank/top options, the `report` subcommand, and full
-`--help` output for `build`, `classify`, and `report`.
+the terminal report's rank/top options, the `report`, `unqza` and `merge` subcommands, and full
+`--help` output for each command.
 
 ### Using the API instead
 
 The same steps from a Python script or notebook:
 
 ```python
-from phylotypy import classifier, results, read_fasta
+from phylotypy import classifier, results, fasta_tools
 
-rdp = read_fasta.read_taxa_fasta("rdp_16S_v19.dada2.fasta")
-moving_pics = read_fasta.read_taxa_fasta("dna_moving_pictures.fasta")
+rdp = fasta_tools.read_taxa_fasta("rdp_16S_v19.dada2.fasta")
+moving_pics = fasta_tools.read_taxa_fasta("dna_moving_pictures.fasta")
 
 database = classifier.make_classifier(rdp)
 classified = classifier.classify_sequences(moving_pics, database)
@@ -142,7 +158,8 @@ formatting/export options and example output.
 ## Working with Your Own Data
 
 phylotypy works with FASTA files from DADA2, QIIME2, or any standard pipeline.
-See [read_fasta.py](https://github.com/csaltikov/phylotypy/blob/dca2326c0f91fff49bc3dc559df5d66fe9ee6953/src/phylotypy/utilities/read_fasta.py) for utilities to load
+See [fasta_tools.py](https://github.com/csaltikov/phylotypy/blob/main/src/phylotypy/utilities/fasta_tools.py) and
+[qza_tools.py](https://github.com/csaltikov/phylotypy/blob/main/src/phylotypy/utilities/qza_tools.py) (QIIME 2 artifacts) for utilities to load
 and convert sequence data into the required format.
 
 A complete walkthrough is available in [vignette.py](https://github.com/csaltikov/phylotypy/blob/dca2326c0f91fff49bc3dc559df5d66fe9ee6953/vignette.py).

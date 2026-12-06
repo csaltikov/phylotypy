@@ -1,5 +1,14 @@
+import warnings
+
 import pandas as pd
 import numpy as np
+
+TAXA_LEVELS = ["Kingdom", "Phylum", "Class", "Order", "Family", "Genus", "Species"]
+
+
+def rank_code(level: str) -> str:
+    """Greengenes-style prefix for a rank, e.g. 'Genus' -> 'g__'."""
+    return f"{level[0].lower()}__"
 
 
 def summarize_predictions(classified: dict | pd.DataFrame, n_levels: int | None = None):
@@ -15,7 +24,7 @@ def summarize_predictions(classified: dict | pd.DataFrame, n_levels: int | None 
 
     The number of ranks is detected from the data by default, using the most
     common number of semicolon separators across all rows. If ``n_levels`` is
-    given and disagrees with the detected value, a message is printed and the
+    given and disagrees with the detected value, a UserWarning is issued and the
     detected value is used. Depth is assumed to be consistent, which holds when
     the input comes from ``classify_sequences``: ``print_taxonomy`` pads every
     consensus out to a fixed ``n_levels``, backfilling ranks dropped by
@@ -48,48 +57,28 @@ def summarize_predictions(classified: dict | pd.DataFrame, n_levels: int | None 
     else:
         classified_df = classified.copy()
     
-    taxa_levels_full = ["Kingdom", "Phylum", "Class", "Order", "Family", "Genus", "Species"]
-    
-    counts = classified["classification"].str.count(";")
+    counts = classified_df["classification"].str.count(";")
     n_levels_majority = int(np.bincount(counts).argmax()) + 1
 
     if n_levels is None:
         n_levels = n_levels_majority
     elif n_levels != n_levels_majority:
-        print(f"Levels detected {n_levels_majority} do not match specified levels {n_levels}")
+        warnings.warn(
+            f"n_levels={n_levels} does not match the {n_levels_majority} levels detected in "
+            f"the classifications; using {n_levels_majority}.",
+            stacklevel=2,
+        )
         n_levels = n_levels_majority
 
-    taxa_levels = taxa_levels_full[:n_levels]
-    tax_level_codes = [f"{t[0].lower()}__" for t in taxa_levels]
-    
-    classified_df[taxa_levels] = classified_df["classification"].str.split(";", expand=True)
+    taxa_levels = TAXA_LEVELS[:n_levels]
 
-    def join_taxa(taxa_split):
-        """Prefix each taxon with its greengenes-style rank code and join with ';'."""
-        return ";".join([f'{tax_level_codes[i]}{tax}' for i, tax in enumerate(taxa_split)])
+    # strip bootstrap confidences like '(100)', then one column per rank
+    observed = classified_df["classification"].str.replace(r"\(\d+\)", "", regex=True)
+    classified_df[taxa_levels] = observed.str.split(";", expand=True)
 
-    def remove_confidence(col):
-        """Strip trailing bootstrap confidence annotations like '(100)' from a column."""
-        return col.str.replace(r"\(\d+\)", "", regex=True)
-
-    classified_df[taxa_levels] = classified_df[taxa_levels].apply(remove_confidence)
-    classified_df["observed"] = classified_df[taxa_levels].apply(lambda row: ';'.join(row.values), axis=1)
-    classified_df["lineage"] = classified_df[taxa_levels].apply(lambda row: join_taxa(row.values), axis=1)
+    classified_df["observed"] = observed
+    lineage = rank_code(taxa_levels[0]) + classified_df[taxa_levels[0]]
+    for level in taxa_levels[1:]:
+        lineage = lineage + ";" + rank_code(level) + classified_df[level]
+    classified_df["lineage"] = lineage
     return classified_df
-
-
-def prevalence(data: pd.Series, min_count: int = 1) -> int:
-    '''Percent of samples in which a feature meets the minimum count threshold.
-    
-    Args:
-        data: pd.Series of the features and their counts across all samples
-        min_count: the minimum counts required to establish a sample positive for a feature
-    
-    Returns:
-        int: prevalence as a whole-number percentage (0–100)
-    '''
-    return int(100 * (data >= min_count).sum() / len(data))
-
-
-if __name__ == "__main__":
-    print(f"{__name__}")

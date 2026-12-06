@@ -6,17 +6,15 @@ import warnings
 if platform.system() == "Darwin":
     multiprocessing.set_start_method("spawn", force=True)
     
-from collections import defaultdict
 from pathlib import Path
 import pickle
 
 import pandas as pd
 import numpy as np
 
-from phylotypy import kmers, bootstrap
+from phylotypy import kmers
 from phylotypy import cond_prob_cython
-from phylotypy import classify_bootstraps_cython
-from phylotypy import read_fasta
+from phylotypy import fasta_tools
 from phylotypy import training_data
 from phylotypy.batch_classifier import ClassifyAll
 from phylotypy import helpers
@@ -37,7 +35,7 @@ def check_taxonomic_levels(ref_db: pd.DataFrame, id_col: str = "id") -> None:
     here but fails later in consensus_bs_class, which stacks the per-sequence
     taxonomy splits into a single array and requires them to be the same length.
     """
-    counts_summary = read_fasta.count_taxonomic_levels(ref_db[id_col])
+    counts_summary = fasta_tools.count_taxonomic_levels(ref_db[id_col])
     if len(counts_summary) > 1:
         raise ValueError(
             "ref_db contains taxonomy strings with inconsistent numbers of taxonomic "
@@ -62,7 +60,8 @@ def classify_sequences(sequences: pd.DataFrame | str | Path,
                        seq_col: str = "sequence",
                        id_col: str = "id",
                        num_bs: int = 100,
-                       force: bool = False):
+                       force: bool = False,
+                       seed: int | None = None):
     """
     Classify 16S rRNA DNA sequences against a reference database.
 
@@ -105,8 +104,9 @@ def classify_sequences(sequences: pd.DataFrame | str | Path,
             Bootstrap confidence threshold (0-100) below which a taxonomic rank is
             dropped in favor of an "_unclassified" placeholder. Default: 80.
         n_levels: int, optional
-            Number of taxonomic levels in the output classification string. If
-            None (default), it's auto-detected from the reference database.
+            Deprecated and ignored: the output always has as many taxonomic levels
+            as the reference database. Passing a value issues a DeprecationWarning.
+            Will be removed in phylotypy 2.0.
         kmer_size: int, optional
             K-mer size used to convert sequences to k-mer indices; must match the
             kmer_size the reference database was built with. Default: 8.
@@ -123,6 +123,14 @@ def classify_sequences(sequences: pd.DataFrame | str | Path,
             than just a slow run — this is most likely to trigger if `sequences` contains
             far more entries than expected (see Important, above). Pass True to skip this
             check and proceed anyway. Default: False.
+        seed: int, optional
+            Seed for the random bootstrap sampling. Running again with the same
+            seed, sequences, database, num_bs and kmer_size gives identical
+            results, including the confidence scores. If None (default), each run
+            samples differently, so confidences can shift slightly between runs.
+            The samples are drawn for all sequences together, so a sequence
+            classified on its own or alongside different sequences gets different
+            samples even with the same seed.
 
     Returns:
         pd.DataFrame:
@@ -131,15 +139,23 @@ def classify_sequences(sequences: pd.DataFrame | str | Path,
             classification for each sequence.
 
     Examples:
-        >>> from phylotypy import read_fasta, classifier
-        >>> seqs = read_fasta.read_taxa_fasta("my_sequences.fa")
-        >>> ref_seqs = read_fasta.read_taxa_fasta("my_reference_sequences.fa")
+        >>> from phylotypy import fasta_tools, classifier
+        >>> seqs = fasta_tools.read_taxa_fasta("my_sequences.fa")
+        >>> ref_seqs = fasta_tools.read_taxa_fasta("my_reference_sequences.fa")
         >>> database = classifier.make_classifier(ref_seqs)
         >>> classified = classifier.classify_sequences(seqs, database)
     """
+    if n_levels is not None:
+        warnings.warn(
+            "classify_sequences(n_levels=...) is deprecated and ignored: the output always has "
+            "as many taxonomic levels as the reference database. It will be removed in "
+            "phylotypy 2.0.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
     sequences = helpers.load_and_validate_seqs(sequences)
 
-    n_levels = n_levels or detect_n_levels(database.genera_names)
+    n_levels = detect_n_levels(database.genera_names)
 
     classify_seqs = ClassifyAll()
     classify_seqs.classify(sequences=sequences,
@@ -149,31 +165,17 @@ def classify_sequences(sequences: pd.DataFrame | str | Path,
                            seq_col=seq_col,
                            id_col=id_col,
                            num_bs=num_bs,
-                           force=force)
+                           force=force,
+                           seed=seed)
 
     res = classify_seqs.results(
         min_confidence=min_confidence,
+        n_levels=n_levels,
         verbose=verbose
     )
     if verbose:
         print(f"Classified {len(res)} sequences to {n_levels} taxonomic levels")
     return res
-
-
-def classify_sequence(seq_kmer, database, **kwargs):
-    warnings.warn(
-        "classify_sequence() is deprecated as of version 0.4.0 and will be removed in 1.0.0. "
-        "Pass single-sequence DataFrames or FASTA files directly to classify_sequences() instead.",
-        category=DeprecationWarning,
-        stacklevel=2
-    )
-    min_confidence = kwargs.get("min_confidence", 80)
-    n_levels = kwargs.get("n_levels", 6)
-    bootstrapped = bootstrap.bootstrap(seq_kmer)
-    classified_kmers = classify_bootstraps_cython(bootstrapped, database.conditional_prob)
-    consensus = bootstrap.bootstrap_consensus(classified_kmers, database.genera_names)
-    filtered = kmers.filter_taxonomy(classification=consensus, min_confidence=min_confidence)
-    return kmers.print_taxonomy(filtered, n_levels=n_levels)
 
 
 def make_classifier(ref_db: pd.DataFrame | str | Path, *,
@@ -216,8 +218,8 @@ def make_classifier(ref_db: pd.DataFrame | str | Path, *,
         ValueError: If the reference database does not contain the required 'id' and 'sequence' columns.
 
     Examples:
-        >>> from phylotypy import read_fasta, classifier
-        >>> ref_seqs = read_fasta.read_taxa_fasta("my_reference_sequences.fa")
+        >>> from phylotypy import fasta_tools, classifier
+        >>> ref_seqs = fasta_tools.read_taxa_fasta("my_reference_sequences.fa")
         >>> database = classifier.make_classifier(ref_seqs, multiprocess=True)
 
         >>> # downsample and filter option
@@ -236,6 +238,13 @@ def make_classifier(ref_db: pd.DataFrame | str | Path, *,
         >>> with open("database.pkl", "rb") as f:
         >>>     database = pickle.load(f)
     """
+    if isinstance(ref_db, (str, Path)) and str(ref_db).lower().endswith(".qza"):
+        raise ValueError(
+            f"{ref_db} is a QIIME 2 .qza. A reference database needs taxonomy in each "
+            "sequence header, which a FeatureData[Sequence] .qza doesn't carry (QIIME 2 keeps "
+            "it in a separate taxonomy artifact). Use a reference fasta with taxonomy headers, "
+            "such as the SILVA or RDP training sets."
+        )
     ref_db = helpers.load_and_validate_seqs(ref_db)
 
     if filter_db:
@@ -352,7 +361,3 @@ def load_classifier(db_path: Path | str):
             raise Exception(f"An error occurred: {e}")
     else:
         raise FileNotFoundError(f"Classifier file not found: {db_path}")
-
-
-if __name__ == "__main__":
-    print(__name__)

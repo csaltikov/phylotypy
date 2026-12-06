@@ -1,7 +1,7 @@
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
-from typing import Dict, Any, Type
+from typing import Dict, Any
 
 import multiprocessing as mp
 import platform
@@ -60,54 +60,6 @@ class KmerIndices:
 
     def __getitem__(self, i):
         return self.indices[self.offsets[i]:self.offsets[i+1]]
-
-
-def build_kmer_database(sequences: list[str], genera: list[str],
-                        kmer_size: int = 8, verbose: bool = False,
-                        num_processes: int = mp.cpu_count(),
-                        **kwargs) -> KmerDB:
-    """Creates a conditional probability matrix from DNA sequences and associated genera.
-
-    This function processes DNA sequences to build a k-mer database that can be used
-    for taxonomic classification. It supports both single-process and multi-process
-    k-mer detection.
-
-    Args:
-        sequences: List of DNA sequences as strings (e.g., ["ATCGGA", "ATCGGA"])
-        genera: List of genera names for building a model or sequence IDs for prediction
-        kmer_size: Size of DNA subsequences to analyze (default: 8 nucleotides)
-        use_multiprocessing: Whether to use parallel processing (default: True)
-        num_processes: Number of processes to use in parallel mode (default: CPU count)
-        verbose: Enable progress output (default: False)
-
-    Returns:
-        KmerDB: Database containing conditional probabilities and genera information
-    """
-    m_proc = kwargs.get('m_proc', True)
-    if m_proc:
-        detected_kmers = detect_kmers_across_sequences_mp(sequences,
-                                                          kmer_size=kmer_size,
-                                                          num_processes=num_processes,
-                                                          verbose=verbose)
-    else:
-        detected_kmers = detect_kmers_across_sequences(sequences,
-                                                       kmer_size=kmer_size,
-                                                       verbose=verbose)
-
-    priors = calc_word_specific_priors(detected_kmers, kmer_size=kmer_size, verbose=verbose)
-
-    genera_idx = genera_str_to_index(genera)
-
-    cond_prob = calc_genus_conditional_prob(detected_kmers,
-                                               genera_idx,
-                                               priors,
-                                               verbose=verbose)
-
-    genera_names = index_genus_mapper(genera)
-
-    return KmerDB(conditional_prob=cond_prob,
-                  genera_idx=genera_idx,
-                  genera_names=genera_names)
 
 
 def get_all_kmers(sequence: str, kmer_size: int = 8) -> list:
@@ -310,55 +262,6 @@ def calc_word_specific_priors(detected_kmers_list: list,
     return priors
 
 
-def calc_priors_dense(detected_kmers: np.ndarray, kmer_size: int = 8):
-    """calc_word_specific_priors, but for the dense/padded matrix produced by
-    seq_to_kmers_database instead of a CSR-style detected-kmers list."""
-    num_seqs = len(detected_kmers)
-    max_value = 4 ** kmer_size
-
-    # get all kmers in the corpus of sequences
-    flat_kmers = detected_kmers[:, 1:].flatten()  # ignore col 0, row indices
-    # remove negative values
-    flat_kmers = flat_kmers[flat_kmers != -1]  # -1 are encoded as NA values
-    counts = np.bincount(flat_kmers, minlength=max_value)
-
-    # expected-likelihood estimate using Jeffreys-Perks law of succession
-    # 0 < Pi < 1
-    return (counts + 0.5) / (num_seqs + 1)
-
-
-def calc_genus_conditional_prob(detect_list: list[list[int]],
-                                genera_idx: list,
-                                word_specific_priors: np.ndarray,
-                                verbose: bool = False) -> np.ndarray:
-    if verbose:
-        print("Calculating genus conditional probability")
-    # genus_arr = np.array(genera_idx)  # indices not the taxa names
-    genus_counts = np.unique(genera_idx, return_counts=True)[1]  # get counts of each unique genera
-    n_genera = len(genus_counts)
-    n_sequences = len(genera_idx)
-    n_kmers = len(word_specific_priors)
-
-    # Create an array with zeros, rows are kmer indices, columns number of unique genera
-    genus_count = np.zeros((n_kmers, n_genera), dtype=np.float32)
-
-    # loop through the incoming genera
-    # i is a specific organism
-    # get the list of kmer indices and fill in 1 or 0
-    for i in range(n_sequences):
-        genus_count[detect_list[i], genera_idx[i]] = genus_count[detect_list[i], genera_idx[i]] + 1
-        # np.add.at(genus_count, (detect_list[i], genera[i]), 1)
-    # Calculate the likelihood for a genus to have a specific kmer
-    # (m(wi) + Pi) / (M + 1)
-    wi_pi = (genus_count + word_specific_priors.reshape(-1, 1))
-    m_1 = (genus_counts + 1)
-
-    divided = np.divide(wi_pi, m_1)
-    genus_cond_prob = np.log(divided).astype(np.float32)
-
-    return genus_cond_prob
-
-
 def genera_str_to_index(genera: list) -> list:
     """Find unique genera, and convert the genera names to indices"""
     unique_genera = np.unique(genera)
@@ -450,73 +353,3 @@ def print_taxonomy(consensus: dict, n_levels=6) -> str:
     updated_classification = [f"{taxa}({conf})" for taxa, conf in zip(taxonomy, confidence.astype(int))]
 
     return ";".join(updated_classification)
-
-
-def print_taxonomy_unsplit(taxonomy, n_levels=6):
-    taxonomy_split: list = re.findall(r'[^;]+', taxonomy)
-    n_taxa_levels = len(taxonomy_split)
-    last_taxa = taxonomy[-1]
-    updated_taxonomy = taxonomy_split + [f"{last_taxa}_unclassified"] * (n_levels - n_taxa_levels)
-    return ";".join(updated_taxonomy)
-
-
-def fix_taxonomy(taxa_string: str, n_levels: int = 6) -> str:
-    taxa_string = taxa_string.rstrip(";")
-    original_levels = taxa_string.count(";") + 1
-    given_levels = original_levels
-    extra_levels = n_levels - given_levels
-    taxonomy = taxa_string.split(";")
-    last_taxa = taxonomy[-1]
-    unclassified = f"{last_taxa}_unclassified"
-    taxonomy = taxonomy + [unclassified] * extra_levels
-    updated_classification = ";".join(taxonomy)
-    return updated_classification
-
-
-def get_ref_genera(genera: list):
-    genera_names = index_genus_mapper(genera)
-    return genera_names
-
-
-def base10_base4(kmer: int, kmer_size: int = 8) -> str:
-    base4: str = ""
-    i = 1
-    while i <= kmer_size:
-        kmer, remainder = divmod(kmer, 4)
-        base4 += str(remainder)
-        i += 1
-    return base4[::-1]
-
-
-def base4_to_nucleotide(base4_seq: str | list):
-    def convert_base4(base4_str: str):
-        dna = "ACGT"
-        base4 = "0123"
-        translation_mapping = base4_str.maketrans(base4, dna)
-        return base4_str.translate(translation_mapping)
-
-    # check if 'sequence' is list or string
-    if isinstance(base4_seq, str):
-        return convert_base4(base4_seq)
-    elif isinstance(base4_seq, list):
-        converted = []
-        for seq in base4_seq:
-            converted.append(convert_base4(seq))
-        return converted
-    else:
-        raise ValueError("Input should be a list or string")
-
-
-if __name__ == "__main__":
-    # Example usage of the functions
-    sequences = ["ATCGGA", "ATCGGA", "ATCGGA", "CTCGGA"]
-    genera = ["genus1", "genus2", "genus2", "genus3"]
-
-    # Example of how to use the build_kmer_database function
-    database = build_kmer_database(
-        sequences=sequences,
-        genera=genera,
-        kmer_size=8,
-        verbose=True
-    )
-    print("Database created successfully")

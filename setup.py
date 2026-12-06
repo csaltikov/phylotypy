@@ -5,12 +5,6 @@ import numpy as np
 
 extensions = [
     Extension(
-        "phylotypy.classify_bootstraps.classify_bootstraps",
-        ["src/phylotypy/classify_bootstraps/classify_bootstraps.pyx"],
-        include_dirs=[np.get_include()],
-    ),
-        # New cond_prob_cython Cython extension
-    Extension(
         "phylotypy.cond_prob_c.cond_prob_cython",
         ["src/phylotypy/cond_prob_c/cond_prob_cython.pyx"],
         include_dirs=[np.get_include()],

@@ -3,7 +3,7 @@ import pickle
 import numpy.testing as npt
 import unittest
 
-from phylotypy import read_fasta
+from phylotypy import fasta_tools
 from phylotypy import classifier
 
 
@@ -12,7 +12,7 @@ class TestClassifier(unittest.TestCase):
         self.current_dir = Path(__file__).parent
         self.fasta_dir = self.current_dir / 'test_fasta'
         self.test_fasta = self.fasta_dir / "test_fasta.fa"
-        self.test_ref = read_fasta.read_taxa_fasta(self.test_fasta)
+        self.test_ref = fasta_tools.read_taxa_fasta(self.test_fasta)
 
     def test_make_classifier(self):
         observed = classifier.make_classifier(self.test_ref)

@@ -33,9 +33,9 @@ If your reference fasta is already uniform (true of the RDP training set used ab
 at 6 levels/genus), just load and build normally:
 
 ```python
-from phylotypy import read_fasta, classifier
+from phylotypy import fasta_tools, classifier
 
-rdp = read_fasta.read_taxa_fasta("rdp_16S_v19.dada2.fasta", is_ref=True)
+rdp = fasta_tools.read_taxa_fasta("rdp_16S_v19.dada2.fasta", is_ref=True)
 database = classifier.make_classifier(rdp, verbose=True)
 ```
 
@@ -81,10 +81,10 @@ a target depth (`n_levels`) and strips out common noise terms (`Eukaryota`,
 `metagenome`, `Candidatus`, etc.. See `training_data.DEFAULT_NOISE_TERMS`):
 
 ```python
-from phylotypy import read_fasta, training_data, classifier
+from phylotypy import fasta_tools, training_data, classifier
 
 # is_ref left at False here — the file is ragged, so the check would raise
-silva = read_fasta.read_taxa_fasta("silva_nr99.fasta.gz")
+silva = fasta_tools.read_taxa_fasta("silva_nr99.fasta.gz")
 
 filtered = training_data.filter_train_set(silva, n_levels=6, verbose=True)
 database = classifier.make_classifier(filtered, verbose=True)

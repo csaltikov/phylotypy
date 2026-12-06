@@ -55,8 +55,10 @@ def _check_bootstrap_memory(n_sequences, num_bs, n_sub, force):
 def bootstrap_all(kmer_mat, kmer_size: int = 8, num_bs: int = 100, rng=None):
     """Bootstrap sample kmer indices. Take an 2D array of kmers where each row
     contains the indices for each sequence. The first column is the index of the sequence
+
+    rng: None (fresh random state), an int seed, or a numpy Generator.
     """
-    rng = np.random.default_rng(rng) if rng is None else rng
+    rng = np.random.default_rng(rng)  # passes a Generator through unchanged
     seq, length = kmer_mat.shape
     n_sub = length // kmer_size
     valid_counts = (kmer_mat != -1).sum(1)
@@ -88,7 +90,7 @@ def _classify_all_kernel(BS, cond_prob):
 
 
 def classify_all(kmer_mat, database, num_bs: int = 100, kmer_size: int = 8,
-                 verbose: bool = False, force: bool = False):
+                 verbose: bool = False, force: bool = False, seed: int | None = None):
     cond_prob = database.conditional_prob
     seq, length = kmer_mat.shape
     n_sub = length // kmer_size
@@ -98,7 +100,7 @@ def classify_all(kmer_mat, database, num_bs: int = 100, kmer_size: int = 8,
     if verbose:
         print(f"Processing {seq} sequences")
 
-    bs = bootstrap_all(kmer_mat, kmer_size=kmer_size, num_bs=num_bs)
+    bs = bootstrap_all(kmer_mat, kmer_size=kmer_size, num_bs=num_bs, rng=seed)
     BS = np.ascontiguousarray(bs.reshape(seq * num_bs, n_sub))
 
     genus = _classify_all_kernel(BS, cond_prob)
@@ -146,7 +148,8 @@ class ClassifyAll:
 
     def classify(self, sequences, database, num_bs: int = 100,
                 seq_col: str = "sequence", id_col: str = "id",
-                kmer_size: int = 8, verbose: bool = False, force: bool = False):
+                kmer_size: int = 8, verbose: bool = False, force: bool = False,
+                seed: int | None = None):
         self.database = database
         self.sequences = sequences
         self.calc_kmer_mat(sequences, seq_col=seq_col, id_col=id_col, kmer_size=kmer_size, verbose=verbose)
@@ -158,6 +161,7 @@ class ClassifyAll:
             kmer_size=kmer_size,
             verbose=verbose,
             force=force,
+            seed=seed,
         )
 
     def results(self, min_confidence=80, n_levels=None, verbose=False):

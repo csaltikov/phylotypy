@@ -1,6 +1,6 @@
 from pathlib import Path
 from phylotypy import classifier, results
-from phylotypy import read_fasta
+from phylotypy import fasta_tools
 
 
 if __name__ == "__main__":
@@ -8,10 +8,10 @@ if __name__ == "__main__":
 
     db_fasta = Path("data/rdp_16S_v19.dada2.fasta")
     print("Loading test sequences...")
-    test_seqs = read_fasta.read_taxa_fasta("data/dna_moving_pictures.fasta")
+    test_seqs = fasta_tools.read_taxa_fasta("data/dna_moving_pictures.fasta")
 
     print("Loading database sequences...")
-    db = read_fasta.read_taxa_fasta(db_fasta)
+    db = fasta_tools.read_taxa_fasta(db_fasta)
 
     start = perf_counter()
     database = classifier.make_classifier(db)
