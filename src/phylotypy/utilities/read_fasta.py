@@ -2,7 +2,9 @@ import gzip
 from pathlib import Path
 import re
 from collections import defaultdict
-
+import zipfile
+import fnmatch
+import shutil
 import pandas as pd
 
 
@@ -69,13 +71,11 @@ def read_taxa_fasta(fasta_file: str | Path, is_ref: bool = False) -> pd.DataFram
                 else:
                     fasta_data["id"].append(clean_id(line))
 
-                fasta_data["sequence"].append(big_line)
+                fasta_data["sequence"].append(big_line.replace("U", "T"))  # RNA -> DNA
                 big_line = ""  # reset sequence place holder
             else:
                 big_line += line.rstrip()  # appends the sequence
-        if "U" in big_line:
-            big_line = big_line.replace("U", "T")
-        fasta_data["sequence"].append(big_line)
+        fasta_data["sequence"].append(big_line.replace("U", "T"))
 
     ref_db = pd.DataFrame(fasta_data)
 
@@ -108,6 +108,97 @@ def is_gzip_file(file_path):
         return True
     except:
         return False
+
+
+def _qza_artifact_type(zf: zipfile.ZipFile) -> str | None:
+    """Return the QIIME 2 semantic type (e.g. 'FeatureData[Sequence]') from the
+    archive's top-level ``<uuid>/metadata.yaml``, or None if it can't be found."""
+    for name in zf.namelist():
+        # top-level metadata only, not provenance/.../metadata.yaml
+        if name.count("/") == 1 and name.endswith("/metadata.yaml"):
+            text = zf.read(name).decode("utf-8", errors="replace")
+            match = re.search(r"^type:\s*(.+?)\s*$", text, re.MULTILINE)
+            return match.group(1) if match else None
+    return None
+
+
+def unqza(qza_file: str | Path, dest_dir: str | Path | None = None,
+          overwrite: bool = True) -> Path:
+    """Extract the sequences fasta from a QIIME 2 ``.qza`` artifact.
+
+    A .qza is a zip archive laid out as ``<uuid>/data/dna-sequences.fasta`` plus
+    metadata and provenance. This pulls out the fasta so it can be passed to
+    read_taxa_fasta() / classify_sequences(). Use it on a
+    ``FeatureData[Sequence]`` artifact, such as the representative sequences
+    from DADA2 or Deblur.
+
+    Parameters:
+        qza_file: path to the .qza file.
+        dest_dir: folder to write the fasta into. Defaults to the folder that
+            holds the .qza. Created if it doesn't exist.
+        overwrite: if False, raise FileExistsError instead of replacing an
+            existing fasta (default: True).
+
+    Returns:
+        Path: the extracted fasta, named ``<qza stem>.fasta``.
+
+    Raises:
+        FileNotFoundError: qza_file does not exist.
+        ValueError: qza_file is not a zip/qza, is an aligned-sequence artifact,
+            or holds no single sequences fasta (e.g. a FeatureData[Taxonomy]).
+        FileExistsError: overwrite=False and the output fasta already exists.
+
+    Examples:
+        >>> fasta = unqza("rep-seqs.qza", "results")
+        >>> seqs = read_taxa_fasta(fasta)
+    """
+    from .helpers import path_helper  # local import: helpers imports this module
+
+    qza_path = path_helper(qza_file, must_exist=True)
+    if not zipfile.is_zipfile(qza_path):
+        raise ValueError(f"{qza_path} is not a QIIME 2 .qza (zip) archive.")
+
+    out_dir = qza_path.parent if dest_dir is None else path_helper(dest_dir)
+
+    with zipfile.ZipFile(qza_path, "r") as zf:
+        artifact_type = _qza_artifact_type(zf)
+        if artifact_type and "AlignedSequence" in artifact_type:
+            raise ValueError(
+                f"{qza_path.name} is a {artifact_type} artifact. Gap characters in an "
+                "alignment interfere with k-mer classification; use the unaligned "
+                "representative sequences (FeatureData[Sequence]) instead."
+            )
+
+        # only <uuid>/data/*.fasta, never anything under provenance/
+        data_fasta = [m for m in zf.namelist()
+                      if m.count("/") == 2 and fnmatch.fnmatch(m, "*/data/*.fasta")]
+        if len(data_fasta) != 1:
+            found = "no" if not data_fasta else f"{len(data_fasta)}"
+            raise ValueError(
+                f"Expected one sequences fasta in {qza_path.name}, found {found}. "
+                f"Artifact type: {artifact_type or 'unknown'}. unqza() works on "
+                "FeatureData[Sequence] artifacts (e.g. DADA2/Deblur rep-seqs)."
+            )
+
+        dest = out_dir / f"{qza_path.stem}.fasta"
+        if dest.exists() and not overwrite:
+            raise FileExistsError(f"{dest} already exists (pass overwrite=True to replace it).")
+
+        out_dir.mkdir(parents=True, exist_ok=True)
+        with zf.open(data_fasta[0]) as src, dest.open("wb") as dst:
+            shutil.copyfileobj(src, dst)
+
+    return dest
+
+
+def read_qza(qza_file: str | Path) -> pd.DataFrame:
+    """Read the sequences in a QIIME 2 ``FeatureData[Sequence]`` .qza straight
+    into the same id/sequence DataFrame read_taxa_fasta() returns, without
+    leaving an extracted fasta on disk. See unqza() for what is accepted."""
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as tmp:
+        return read_taxa_fasta(unqza(qza_file, tmp))
 
 
 def get_taxa_string(fasta_line: str):

@@ -35,6 +35,14 @@ class TestTrainingData(unittest.TestCase):
         fasta_string = ref["id"].iloc[0].split(";")
         self.assertLess(len(fasta_string), 6)
 
+    def test_rna_converted_to_dna_for_every_sequence(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            rna = Path(tmp) / "rna.fa"
+            rna.write_text(">s1\nACGU\nUUAA\n>s2\nGGUC\n>s3\nUACG\n")
+            ref = read_fasta.read_taxa_fasta(rna)
+        self.assertEqual(ref["sequence"].tolist(), ["ACGTTTAA", "GGTC", "TACG"])
+
 
 if __name__ == "__main__":
     unittest.main()
