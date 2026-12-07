@@ -13,7 +13,7 @@ include-package-data = true
 
 [project]
 name = "phylotypy"
-version = "1.0.0rc2"
+version = "1.0.0rc3"
 keywords = [
     "16S rRNA",
     "naive bayes",
