@@ -11,17 +11,17 @@ jobs:
       matrix:
         python-version: ["3.11", "3.12", "3.13", "3.14"]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
-      - uses: astral-sh/setup-uv@v5
+      - uses: astral-sh/setup-uv@v10.4.2
       - name: Install build dependencies
         run: pip install setuptools wheel Cython numpy
       - name: Build release distributions
         run: uv build --wheel
       - name: Upload distributions
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: release-dists-macos-${{ matrix.python-version }}
           path: dist/
@@ -29,17 +29,17 @@ jobs:
   release-build-sdist:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-      - uses: astral-sh/setup-uv@v5
+      - uses: astral-sh/setup-uv@v10.4.2
       - name: Install build dependencies
         run: pip install setuptools wheel Cython numpy
       - name: Build source distribution
         run: uv build --sdist
       - name: Upload distribution
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: release-dists-sdist
           path: dist/
@@ -47,16 +47,16 @@ jobs:
   release-build-linux:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Build manylinux wheels
-        uses: pypa/cibuildwheel@v2.22.0
+        uses: pypa/cibuildwheel@v4.3.5
         env:
-          CIBW_BUILD: "cp311-* cp312-* cp313-*"
+          CIBW_BUILD: "cp311-* cp312-* cp313-* cp314-*"
           CIBW_SKIP: "*-win* *-musllinux* *-manylinux_i686"
           CIBW_BEFORE_BUILD: "pip install setuptools wheel Cython numpy"
           CIBW_MANYLINUX_X86_64_IMAGE: manylinux_2_28
       - name: Upload distributions
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: release-dists-linux
           path: wheelhouse/
@@ -70,7 +70,7 @@ jobs:
       name: pypi
     steps:
       - name: Retrieve release distributions
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           pattern: release-dists-*
           merge-multiple: true
