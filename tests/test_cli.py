@@ -198,6 +198,19 @@ class TestClassifyCommand(TestCliBase):
         results = pd.read_csv(out_tsv, sep="\t")
         self.assertEqual(len(results), 4)
 
+    def test_on_the_fly_build_uses_multiprocessing_by_default(self):
+        """No --threads: the on-the-fly build uses 4 processes, like `phylotypy build`."""
+        prebuilt = classifier.make_classifier(self.test_ref, multiprocess=False)
+        cases = [([], True, 4), (["--threads", "1"], False, 1), (["--threads", "6"], True, 6)]
+        for extra, expect_mp, expect_n in cases:
+            with self.subTest(extra=extra), \
+                    patch.object(classifier, "make_classifier", return_value=prebuilt) as build:
+                code, _ = self.run_cli(["classify", "-i", str(self.query_fasta), "-d", str(self.test_fasta),
+                                        "-o", str(self.tmp_path / "out.tsv"), *extra])
+                self.assertEqual(code, 0)
+                self.assertEqual(build.call_args.kwargs["multiprocess"], expect_mp)
+                self.assertEqual(build.call_args.kwargs["n_cpu"], expect_n)
+
     def test_classify_terminal_report_prints_a_bar_chart(self):
         out_tsv = self.tmp_path / "results.tsv"
         code, stdout = self.run_cli([

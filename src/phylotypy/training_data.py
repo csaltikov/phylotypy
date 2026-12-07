@@ -26,8 +26,9 @@ def filter_train_set(df: pd.DataFrame, n_levels: int = 6, *,
         threshold (int): Minimum number of representative sequences a species
             needs (n_levels=7 only) before its epithet is collapsed to
             "{Genus}_sp". Default: 5
-        verbose (bool): print how many sequences were dropped for having the
-            wrong taxonomic depth. Default: False
+        verbose (bool): print how many sequences each filtering step dropped
+            (noise terms, taxonomic depth, and for n_levels=7 rare species).
+            Default: False
 
     Returns:
         pd.DataFrame: Filtered DataFrame with only sequences matching the
@@ -56,6 +57,9 @@ def filter_train_set(df: pd.DataFrame, n_levels: int = 6, *,
     df_ = (df[~df["id"].str.contains(terms, na=False)]
            .assign(levels=lambda x: x['id'].str.count(";") + 1)
            )
+    if verbose:
+        print(f"Removed {len(df) - len(df_):,} sequences whose taxonomy contains a noise term "
+              f"({terms.replace('|', ', ')}) (kept {len(df_):,})")
     df_["id"] = df_["id"].str.replace(r"[\[\]]", "", regex=True)
     
     if n_levels == 7:
@@ -91,7 +95,11 @@ def filter_train_set(df: pd.DataFrame, n_levels: int = 6, *,
         
         post_collapse_counts = df_["id"].value_counts()
         still_singleton = set(post_collapse_counts[post_collapse_counts < 2].index)
+        n_before = len(df_)
         df_ = df_[~df_["id"].isin(still_singleton)]
+        if verbose:
+            print(f"Removed {n_before - len(df_):,} sequences whose lineage appears only once "
+                  f"after collapsing rare species (kept {len(df_):,})")
         
         return df_[["id", "sequence"]]
     else:

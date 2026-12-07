@@ -80,6 +80,11 @@ Existing commands and scripts keep working, with these differences:
   printed message) when the `n_levels` passed doesn't match the data, and
   builds the `observed`/`lineage` columns for the whole table at once instead
   of row by row. The output is unchanged.
+- `build --filter-db -v` (and `training_data.filter_train_set(verbose=True)`)
+  reports how many sequences each filtering step removed: noise terms,
+  taxonomic depth, and for 7-level references, rare species. Before, the
+  noise-term step dropped sequences silently, so the printed counts didn't
+  add up.
 
 ### Deprecated
 
@@ -135,6 +140,12 @@ Existing commands and scripts keep working, with these differences:
   had no effect (now deprecated, see above).
 - `results.summarize_predictions()` crashed with an `AttributeError` when
   given a dict instead of a DataFrame.
+- Typo in the build progress message ("Mutiprocessing").
+- `phylotypy classify` with a raw reference fasta as `--db` built the
+  classifier in a single process unless `--threads` was given, even though
+  `phylotypy build` defaults to 4 processes. It now uses 4 by default too,
+  which cut a full RDP classify-from-fasta run from 18 s to 11 s with
+  identical results. `--threads 1` still forces a single process.
 
 ### Docs
 

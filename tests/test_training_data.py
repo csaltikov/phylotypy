@@ -65,6 +65,21 @@ class TestTrainingData(unittest.TestCase):
         self.assertTrue((observed["id"] == f"{six_level};Anoxybacillus_sp").any())
         self.assertTrue((observed["id"] == f"{seven_level.rsplit(';', 1)[0]};Vibrio_halioticoli").any())
 
+    def test_filter_train_set_verbose_reports_each_step(self):
+        import contextlib, io
+        df = pd.DataFrame({"id": ["Bacteria;Incertae Sedis",          # noise term
+                                  "Bacteria;Candidatus",              # noise term
+                                  "Bacteria;Bacillota;Bacilli",       # wrong depth
+                                  "Prokaryota;Shewanella"],
+                           "sequence": ["ACGT"] * 4})
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            observed = training_data.filter_train_set(df, n_levels=2, verbose=True)
+        out = buf.getvalue()
+        self.assertIn("Removed 2 sequences whose taxonomy contains a noise term", out)
+        self.assertIn("Removed 1 sequences with taxonomic depth != 2 (kept 1)", out)
+        self.assertEqual(observed["id"].tolist(), ["Prokaryota;Shewanella"])
+
 
 if __name__ == "__main__":
     print("hello")

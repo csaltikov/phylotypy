@@ -43,7 +43,9 @@ def _add_common_classify_args(parser: argparse.ArgumentParser) -> None:
     # accepted (and ignored, with a note) so phylotypy 0.9 commands keep working.
     parser.add_argument("--n-levels", type=int, default=None, help=argparse.SUPPRESS)
     parser.add_argument("--threads", type=int, default=None,
-                        help="number of CPU threads to use for classification (default: all cores)")
+                        help="number of CPU threads to use for classification (default: all cores). "
+                             "When --db is a raw reference fasta, also the number of processes used "
+                             "to build the classifier first (default: 4, as in `phylotypy build`)")
     parser.add_argument("--seed", type=int, default=None,
                         help="seed for the random bootstrap sampling, so a run can be repeated "
                              "exactly: the same seed, input, database and options give identical "
@@ -272,11 +274,13 @@ def run_classify(args: argparse.Namespace) -> None:
         if args.verbose:
             print(f"{args.db} doesn't look like a prebuilt database (.pkl/.pickle); "
                   "building a classifier from it first...")
+        # same default as `phylotypy build`: 4 processes unless --threads says otherwise
+        build_processes = args.threads or 4
         database = classifier.make_classifier(
             ref_db=args.db,
             kmer_size=args.kmer_size,
-            multiprocess=(args.threads or 1) > 1,
-            n_cpu=args.threads or 4,
+            multiprocess=build_processes > 1,
+            n_cpu=build_processes,
             verbose=args.verbose,
         )
         if args.save_db:

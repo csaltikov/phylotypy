@@ -262,7 +262,7 @@ def make_classifier(ref_db: pd.DataFrame | str | Path, *,
     check_taxonomic_levels(ref_db)
 
     print("Building classifier database...")
-    print(f"Mutiprocessing is set to: {multiprocess}")
+    print(f"Multiprocessing is set to: {multiprocess}")
 
     if multiprocess:
         detect_list = kmers.detect_kmers_across_sequences_mp(ref_db["sequence"],

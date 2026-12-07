@@ -8,7 +8,7 @@ A Naive Bayesian Classifier for 16S rRNA gene sequences, inspired by the
 [phylotypr](https://github.com/riffomonas/phylotypr) R package by Riffomonas. Designed for classifying amplicon 
 sequence variants (ASVs) from DADA2, QIIME2, or raw FASTA files against a reference database of 16S 
 rRNA sequences. PhylotyPY was built to run on a laptop with modest hardware. The
-project is memory opitmized and takes advantage of a computer's mutiple cpus.
+project is memory optimized and takes advantage of a computer's multiple CPUs.
 
 DADA2's assignTaxonomy has no option to save and reuse a classifier. And large reference
 fasta files like Silva can tie up a computer for an extended time period. QIIME2 requires conda 
