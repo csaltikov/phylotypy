@@ -146,6 +146,11 @@ Existing commands and scripts keep working, with these differences:
   `phylotypy build` defaults to 4 processes. It now uses 4 by default too,
   which cut a full RDP classify-from-fasta run from 18 s to 11 s with
   identical results. `--threads 1` still forces a single process.
+- `phylotypy classify --threads N` stopped with "The number of threads must
+  be between 1 and …" when N was more than the machine's cores. It now
+  classifies with all available threads and prints a note. `--threads` (for
+  `classify` and `build`) rejects 0, negative numbers and non-numbers with a
+  clear message.
 
 ### Docs
 

@@ -31,6 +31,16 @@ def _existing_file(value: str) -> Path:
     return path
 
 
+def _positive_int(value: str) -> int:
+    try:
+        number = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"expected a whole number, got {value!r}")
+    if number < 1:
+        raise argparse.ArgumentTypeError(f"must be 1 or more, got {number}")
+    return number
+
+
 def _add_common_classify_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--kmer-size", type=int, default=8,
                         help="k-mer size; must match the database's k-mer size (default: 8)")
@@ -42,8 +52,9 @@ def _add_common_classify_args(parser: argparse.ArgumentParser) -> None:
     # retired: the output depth always matches the reference database. Still
     # accepted (and ignored, with a note) so phylotypy 0.9 commands keep working.
     parser.add_argument("--n-levels", type=int, default=None, help=argparse.SUPPRESS)
-    parser.add_argument("--threads", type=int, default=None,
-                        help="number of CPU threads to use for classification (default: all cores). "
+    parser.add_argument("--threads", type=_positive_int, default=None,
+                        help="number of CPU threads to use for classification (default: all cores; "
+                             "more than the machine has is reduced to all cores). "
                              "When --db is a raw reference fasta, also the number of processes used "
                              "to build the classifier first (default: 4, as in `phylotypy build`)")
     parser.add_argument("--seed", type=int, default=None,
@@ -95,7 +106,7 @@ def build_parser() -> argparse.ArgumentParser:
     build_cmd.add_argument("--kmer-size", type=int, default=8,
                            help="k-mer size used to build the database (default: 8)"
                            )
-    build_cmd.add_argument("--threads", type=int, default=4,
+    build_cmd.add_argument("--threads", type=_positive_int, default=4,
                            help="number of CPU processes to use while building (default: 4)"
                            )
     build_cmd.add_argument("--filter-db", action="store_true",
@@ -266,7 +277,11 @@ def run_classify(args: argparse.Namespace) -> None:
 
     if args.threads:
         import numba
-        numba.set_num_threads(args.threads)
+        available = numba.config.NUMBA_NUM_THREADS
+        if args.threads > available:
+            print(f"Note: --threads {args.threads} is more than the {available} threads available; "
+                  f"classifying with {available}.", file=sys.stderr)
+        numba.set_num_threads(min(args.threads, available))
 
     if _is_pickled_db(args.db):
         database = classifier.load_classifier(args.db)

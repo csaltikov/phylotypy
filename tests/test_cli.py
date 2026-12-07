@@ -198,18 +198,47 @@ class TestClassifyCommand(TestCliBase):
         results = pd.read_csv(out_tsv, sep="\t")
         self.assertEqual(len(results), 4)
 
+    def _simulate_cores(self, n):
+        """Make phylotypy see n available numba threads (it reads numba.config.NUMBA_NUM_THREADS),
+        so --threads above n is reduced to n whatever this machine's real core count is."""
+        import numba
+        self.addCleanup(numba.set_num_threads, numba.config.NUMBA_NUM_THREADS)
+        return patch.object(numba.config, "NUMBA_NUM_THREADS", n)
+
     def test_on_the_fly_build_uses_multiprocessing_by_default(self):
-        """No --threads: the on-the-fly build uses 4 processes, like `phylotypy build`."""
+        """No --threads: the on-the-fly build uses 4 processes, like `phylotypy build`.
+        --threads above the core count still sets the build's process count."""
         prebuilt = classifier.make_classifier(self.test_ref, multiprocess=False)
         cases = [([], True, 4), (["--threads", "1"], False, 1), (["--threads", "6"], True, 6)]
         for extra, expect_mp, expect_n in cases:
-            with self.subTest(extra=extra), \
+            with self.subTest(extra=extra), self._simulate_cores(4), \
                     patch.object(classifier, "make_classifier", return_value=prebuilt) as build:
                 code, _ = self.run_cli(["classify", "-i", str(self.query_fasta), "-d", str(self.test_fasta),
                                         "-o", str(self.tmp_path / "out.tsv"), *extra])
                 self.assertEqual(code, 0)
                 self.assertEqual(build.call_args.kwargs["multiprocess"], expect_mp)
                 self.assertEqual(build.call_args.kwargs["n_cpu"], expect_n)
+
+    def test_threads_above_core_count_is_reduced_with_a_note(self):
+        import numba
+        out_tsv = self.tmp_path / "results.tsv"
+        buf_err = io.StringIO()
+        with self._simulate_cores(2), contextlib.redirect_stderr(buf_err):
+            code, _ = self.run_cli(["classify", "-i", str(self.query_fasta), "-d", str(self.db_pkl),
+                                    "-o", str(out_tsv), "--threads", "64"])
+            self.assertEqual(numba.get_num_threads(), 2)
+        self.assertEqual(code, 0)
+        self.assertTrue(out_tsv.exists())
+        self.assertIn("--threads 64 is more than the 2 threads available; classifying with 2",
+                      buf_err.getvalue())
+
+    def test_threads_must_be_positive(self):
+        for bad in ("0", "-2", "four"):
+            with self.subTest(bad=bad), self.assertRaises(SystemExit) as ctx, \
+                    contextlib.redirect_stderr(io.StringIO()):
+                self.run_cli(["classify", "-i", str(self.query_fasta), "-d", str(self.db_pkl),
+                              "-o", str(self.tmp_path / "o.tsv"), "--threads", bad])
+            self.assertEqual(ctx.exception.code, 2)
 
     def test_classify_terminal_report_prints_a_bar_chart(self):
         out_tsv = self.tmp_path / "results.tsv"
